@@ -1,0 +1,108 @@
+คู่มือ TLS/PQC audit และแผนแก้ไข — ข้อมูล ณ 8 ธันวาคม 2026
+
+ผลวิเคราะห์
+เครื่องที่เก็บ SSH ได้และอยู่ในขอบเขต 130 IP (inventory 129 + นอก inventory ที่อนุญาต 1)
+P1 14 IP: ตรวจยืนยันเรื่อง certificate ใกล้หมดอายุ/หมดอายุ หรือ trust/hostname ก่อน
+P2 77 IP: ไม่ตรงเป้าหมายทีม RSA-4096/PQC/P-256 ต้องวางแผน migration
+P3 39 IP: ยังต้องยืนยันจุดรับ TLS/บทบาท/ข้อมูลที่ขาด ไม่ใช่ผ่านแล้ว
+P1 มีความสำคัญก่อน ไม่ใช่ประกาศว่าทั้ง 14 เครื่องมีช่องโหว่
+ความคลาดเคลื่อน trust อาจเกิดจาก Cloudflare Origin CA, default certificate หรือเส้นทาง SNI
+RSA-4096 เป็นนโยบาย certificate ของทีม ไม่ใช่ PQC; P-256 ไม่ถูกจัดว่าเสียความปลอดภัยจากผลสแกนนี้เพียงอย่างเดียว
+
+ไฟล์ action_plan_by_ip.csv ใช้ IP เป็นหลัก มี Class จาก FreeIPA เท่านั้น ไม่เดา Class ตามชื่อ
+รายการ 145 IP รวมแถวที่ยกเลิก/รอทีม/นอกขอบเขตเพื่อให้เห็น disposition
+ไม่รวม IP 192.0.2.1 ของ essly.ai ที่ผู้ใช้สั่งไม่ดำเนินการ; Tunnel แยกจากรอบนี้ตามคำสั่งเดิม
+Inventory ทั้งหมด 138 = ตรวจได้129 + ยกเลิก7 + Rundeckให้ทีมตรวจ2
+นอก inventory 8 = ตรวจได้1 + นอกขอบเขต6 + essly.aiไม่ดำเนินการ1
+
+เริ่มใช้งาน — ทำทีละเครื่อง
+1. นำ tls_pqc_tool.py ไฟล์เดียวไปยังเครื่องเป้าหมาย ตรวจ hash จาก SHA256SUMS ก่อนใช้
+   สคริปต์ใช้ Python3 standard library และคำสั่งที่ติดตั้งอยู่แล้ว ไม่ติดตั้ง dependency
+2. SSH ด้วย user chanasorn_c ตามวิธีเดิม และทำทีละเครื่องเพื่อรับ Duo ให้ทัน
+   ตัวสคริปต์ไม่ SSH ไม่เรียก sudo ซ้ำ และไม่แตะการตั้งค่า Duo
+3. รัน (แทน IP ด้วยเครื่องปัจจุบัน):
+   sudo python3 tls_pqc_tool.py --audit --ip 206.189.92.116
+   ค่าเริ่มต้นคือ audit-only แม้ไม่ได้ใส่ --audit; audit อ่าน metadata และ handshake loopback ไม่มี HTTP request
+   ไม่จำเป็นต้อง sudo หากต้องการอ่านเท่าที่สิทธิ์มี แต่ผลอาจไม่ครบ
+4. จด directory ที่สคริปต์แจ้ง เช่น /var/tmp/tls-pqc-review-XXXXXXXX
+   อ่าน audit.json และ plan.json: ผล nginx -T, public cert fingerprint, renewal metadata, listener/container และ local SNI
+   ส่งกลับเฉพาะ audit.json กับ plan.json หากต้องการให้วิเคราะห์ต่อ ห้ามส่ง private key/ACME JSON/config backup
+   nginx -T เป็น config ที่อยู่บนดิสก์ ไม่ยืนยันว่าหน่วยความจำโหลดล่าสุดแล้ว; fingerprint ช่วยเทียบแต่ยังต้องตรวจ routing/scope
+   loopback เชื่อมต่อไม่ได้อาจมาจาก binding/ACL/mTLS ไม่ได้แปลว่า TLS มีช่องโหว่
+   ไม่มี domain หรือไม่มี 443 ต้องให้เจ้าของยืนยันว่าเป็น backend/internal/non-TLS ก่อนปิดงาน
+
+แนวทางตามผล
+A) Certificate หมดอายุ/ใกล้หมดอายุ:
+   ตรวจ SNI, live certificate และ owner/renewal job ของตัวรับ TLS จริงก่อน ต่ออายุผ่าน manager เดิม
+   ตรวจ SAN/chain/วันหมดอายุ/renewal scheduling หลังทำ; หากเป็นโดเมนเลิกใช้ให้จัดการ DNS ตามแผนบริการ
+B) Trust/hostname:
+   ตรวจว่าเป็น Cloudflare Origin CA หรือ AOP/mTLS ที่ตั้งใจใช้หรือไม่ และทดสอบผ่านเส้นทางที่ใช้งานจริง
+   หากชื่อไม่ตรง ให้แก้ vhost/router/certificate SAN ที่ตัวรับ TLS จริง ไม่ปิด hostname verification
+   ไม่เปลี่ยน Origin CA เป็น public certificate อัตโนมัติ และไม่ปิด Full(strict) เพื่อกลบ error
+C) PQC ไม่รองรับ:
+   ยืนยันตัวรับ TLS และ runtime library จริง (host หรือ container) ก่อนวางแผนอัปเกรด
+   ทดสอบ image/build ใหม่ใน staging และเก็บ image/config เดิมสำหรับ rollback
+   ห้ามเพียงเติม X25519MLKEM768 ลง config บน library ที่ยังไม่รองรับ
+D) RSA-4096/P-256:
+   ยืนยันนโยบายทีมและความเข้ากันได้ก่อนเปลี่ยน ไม่สั่งเปลี่ยนทุก cert ตาม issuer
+   ตรวจทั้ง leaf และ chain; chain จาก CA เป็นคนละส่วนกับ key ของ leaf
+   Script ไม่บังคับ AES-256 เท่านั้น และไม่เปลี่ยน cipher policy ทั้งชุด ต้องตัดสินใจตาม client compatibility
+E) Traefik/Dokploy/Container/Apache/Caddy:
+   ใช้ action ราย IP เป็นแผน ตรวจ deployment source, TLS options, resolver และ version จริง
+   ปรับผ่าน deployment ของระบบนั้นพร้อม backup/rollback ไม่แก้ container ที่กำลังรันแบบเฉพาะหน้า
+   อย่านำ ssl_ecdh_curve ของ Nginx ไปใช้กับ Traefik/Apache และอย่านำ options ของรุ่นใหม่ไปใช้กับรุ่นเก่าโดยไม่ตรวจ
+
+โหมดเตรียม certificate (ยังไม่ออก certificate)
+   sudo python3 tls_pqc_tool.py --ip IP --prepare-certbot CERT_NAME
+ใช้ CERT_NAME จาก certbot_renewals ใน audit.json ต้องมี renewal config และถูกอ้างอิงใน nginx -T
+ได้ certbot_migration_plan.json พร้อมคำสั่งเสนอและรายการตรวจ hooks/installer/authenticator/SANs/backup/rate limits
+ไม่มีการ renew/force-renewal อัตโนมัติ เพราะ hooks อาจ reload/หยุดบริการ และแต่ละเครื่องใช้ manager ต่างกัน
+หากไม่มี Certbot หรือไม่ใช่ host Nginx ให้ดำเนินตาม deployment/manager เดิมตามข้อ E
+
+โหมดแก้ host Nginx — ใช้เฉพาะเครื่องผ่านเงื่อนไขและตรวจทานแล้ว
+สคริปต์รองรับการแก้จริงแบบจำกัด: เปลี่ยน ssl_protocols เป็น TLSv1.2 TLSv1.3 และ
+ssl_ecdh_curve เป็น X25519MLKEM768:X25519:secp384r1 ในไฟล์ที่เลือกเพียงไฟล์เดียว
+ต้องมีทั้งสอง directive แบบ literal อย่างละหนึ่งบรรทัด สคริปต์ไม่สร้าง block หรือเดา scope
+ต้องพบ host nginx service, nginx -T ผ่าน, รายงาน library OpenSSL >=3.5, ไม่มี P-256 leaf,
+อ่าน cert ได้ครบ และทุก SNI ใน manifest ต้องมี live fingerprint ตรงกับ cert ที่ nginx อ้างอิงและชื่อ cert ตรง
+เงื่อนไขใดไม่ผ่านจะหยุด ไม่อัปเกรด OS/OpenSSL/proxy ให้เอง
+การผ่าน gate ยังต้องให้ผู้ดูแลทบทวน inheritance, additional SNI และผลต่อ client/service อื่น
+
+เตรียม (ไม่เปลี่ยน active file):
+   sudo python3 tls_pqc_tool.py --ip IP --prepare-nginx /etc/nginx/PATH_TO_REVIEWED_FILE.conf
+อ่าน diff ของ original.nginx.conf กับ candidate.nginx.conf บนเครื่องนั้น และ nginx_change_manifest.json
+backup/candidate อาจมีข้อมูลลับจาก config ให้เก็บใน private directory บนเครื่องเท่านั้น ห้ามอัปโหลด
+สำรอง deployment/config ตามขั้นตอนทีมด้วย; อย่าทำพร้อม deployment หรือคนแก้ไฟล์อื่น
+
+เมื่อทบทวนและกำหนดช่วงเวลาทำงานแล้ว ใช้ path และ candidate_sha256 จาก manifest:
+   sudo python3 tls_pqc_tool.py --ip IP --apply-nginx /var/tmp/tls-pqc-review-XXXXXXXX/nginx_change_manifest.json --approve-sha256 CANDIDATE_SHA256 --reload-host-nginx
+สคริปต์ตรวจ hash ของทุก included file อีกครั้ง สำรองเดิมไว้ เขียนแบบ atomic แล้ว nginx -t ก่อน reload
+ถ้าไม่ใส่ --reload-host-nginx จะเปลี่ยนไฟล์บนดิสก์แต่ยังไม่ reload ต้องติดตาม RELOAD_PENDING ให้จบ
+หาก config test ล้มเหลวจะคืนไฟล์เดิม; หาก reload ล้มเหลวจะคืนไฟล์และลอง rollback reload หนึ่งครั้ง
+หาก rollback ไม่สำเร็จ ต้องตรวจ service เองทันที ไม่มีการ restart อัตโนมัติ
+
+ย้อนกลับด้วย ORIGINAL hash ใน manifest (ต้องตรวจ service/config ปัจจุบันด้วย):
+   sudo python3 tls_pqc_tool.py --ip IP --rollback-nginx /var/tmp/tls-pqc-review-XXXXXXXX/nginx_change_manifest.json --approve-sha256 ORIGINAL_SHA256 --reload-host-nginx
+หยุดหากพบคนอื่นเปลี่ยน config หลังเตรียม/หลัง apply เพื่อไม่ทับงานคนอื่น
+
+เกณฑ์จบงานแต่ละ IP
+- ยืนยัน owner, จุดรับ TLS, config ที่ใช้จริง และ certificate manager/renewal schedule
+- ทำงาน P1 ที่ยืนยันแล้วก่อน; จัดข้อยกเว้นที่มีหลักฐานสำหรับ Origin CA/default/internal/no TLS
+- ทดสอบ migration ใน staging จากนั้นทำทีละเครื่องพร้อม rollback
+- หลังเปลี่ยน ต้องสแกนภายนอกใหม่ทุก SNI: cert SAN/chain/expiry, TLS1.2/1.3, legacy rejection,
+  hybrid key exchange X25519MLKEM768, AES-256-GCM และ P-256 policy พร้อม smoke test application
+- ตรวจ renewal ทำงานต่อได้ และเจ้าของยอมรับผลก่อนลงว่าเสร็จ
+- Tunnel, Rundeck, นอกขอบเขต และยกเลิกใช้งานยังแยกกลุ่ม ไม่รวมว่า security pass
+
+การทดสอบเครื่องมือ
+ผ่าน compile และ isolated tests 9 กรณี (สอง directive เท่านั้น, ambiguity/variable refusal,
+runtime version precedence, config failure rollback, concurrent change refusal, reload failure recovery,
+approval hash, successful apply+rollback, hostname mismatch)
+ทดสอบด้วย mock service/temp files ไม่ได้รันแก้ Nginx หรือออก certificate บนเครื่องจริง
+
+แหล่งอ้างอิงหลัก
+https://nginx.org/en/docs/http/ngx_http_ssl_module.html#ssl_ecdh_curve
+https://docs.openssl.org/3.5/man1/openssl-s_client/
+https://eff-certbot.readthedocs.io/en/stable/using.html#changing-a-certificate-s-key-type
+https://developers.cloudflare.com/ssl/origin-configuration/origin-ca/troubleshooting/
+https://doc.traefik.io/traefik/migrate/v3/
