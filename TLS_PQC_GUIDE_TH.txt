@@ -1,6 +1,8 @@
 คู่มือ TLS/PQC audit และแผนแก้ไข — ข้อมูล ณ 8 ธันวาคม 2026
+หมายเหตุอัปเดต: baseline ในสคริปต์ของ non-Production อ้างอิง SSH/TLS รอบล่าสุดวันที่ 8 ธันวาคม 2026 และแยก JTS 4 เครื่องพักตามผู้ใช้ รายงานหลักเหลือ 57 เครื่อง (P0=0 P1=2 P2=41 P3=14) ข้อมูล Production ไม่ได้ตรวจใหม่ในรอบนี้
+plan.json เป็น snapshot จาก baseline ที่ฝังไว้ ไม่ใช่ผลวิเคราะห์ใหม่ทุกครั้ง ต้องอ่าน audit.json ที่ตรวจสดประกอบเสมอ โหมด apply ยังจำกัด host Nginx ที่ผ่าน gate ไม่ใช่ตัวแก้อัตโนมัติทุก stack
 
-ผลวิเคราะห์
+ผลวิเคราะห์เดิมก่อนรอบ SSH เพิ่มเติม
 เครื่องที่เก็บ SSH ได้และอยู่ในขอบเขต 130 IP (inventory 129 + นอก inventory ที่อนุญาต 1)
 P1 14 IP: ตรวจยืนยันเรื่อง certificate ใกล้หมดอายุ/หมดอายุ หรือ trust/hostname ก่อน
 P2 77 IP: ไม่ตรงเป้าหมายทีม RSA-4096/PQC/P-256 ต้องวางแผน migration
@@ -95,7 +97,7 @@ backup/candidate อาจมีข้อมูลลับจาก config ใ�
 - Tunnel, Rundeck, นอกขอบเขต และยกเลิกใช้งานยังแยกกลุ่ม ไม่รวมว่า security pass
 
 การทดสอบเครื่องมือ
-ผ่าน compile และ isolated tests 9 กรณี (สอง directive เท่านั้น, ambiguity/variable refusal,
+ผ่าน compile และ isolated tests 10 กรณี (สอง directive เท่านั้น, ambiguity/variable refusal,
 runtime version precedence, config failure rollback, concurrent change refusal, reload failure recovery,
 approval hash, successful apply+rollback, hostname mismatch)
 ทดสอบด้วย mock service/temp files ไม่ได้รันแก้ Nginx หรือออก certificate บนเครื่องจริง
